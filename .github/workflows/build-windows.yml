@@ -1,0 +1,44 @@
+
+name: FOOL'S CROWN Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S "./FOOLS_CROWN_GITHUB_ONE_CLICK_Windows_Build" -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Find and package VST3
+        shell: pwsh
+        run: |
+          $plugin = Get-ChildItem build -Recurse -Directory |
+            Where-Object { $_.Name -like "*.vst3" } |
+            Select-Object -First 1
+
+          if (!$plugin) {
+            throw "VST3 plugin not found"
+          }
+
+          Compress-Archive -Path $plugin.FullName `
+            -DestinationPath "FOOLS_CROWN_VST3.zip" -Force
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: FOOLS-CROWN-VST3
+          path: FOOLS_CROWN_VST3.zip

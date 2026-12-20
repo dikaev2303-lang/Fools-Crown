@@ -1,0 +1,4 @@
+FOOL'S CROWN project source: provided to the recipient for personal use, modification, and testing.
+No warranty is provided. JUCE is a separate third-party dependency and is NOT included in this archive.
+JUCE licensing: AGPLv3 or commercial terms; see https://juce.com/legal/ for current terms.
+Do not use third-party trademarks, artist likenesses, commercial impulse responses, or amp-model assets without permission.

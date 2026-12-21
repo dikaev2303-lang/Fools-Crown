@@ -32,6 +32,92 @@ jobs:
           }
           "V03_SOURCE_DIR=$($cmakeFile.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+
+      - name: Patch v0.3 interface and amp engine
+        shell: pwsh
+        run: |
+          $editorPath = Join-Path $env:V03_SOURCE_DIR 'Source/PluginEditor.cpp'
+          $processorPath = Join-Path $env:V03_SOURCE_DIR 'Source/PluginProcessor.cpp'
+          $headerPath = Join-Path $env:V03_SOURCE_DIR 'Source/PluginProcessor.h'
+
+          $editor = Get-Content $editorPath -Raw
+          $editor = $editor.Replace('pages[i] = std::make_unique<ControlPage> (audioProcessor, pageSpecs[i], artwork, i == 1, i == 4, i == 0);',
+            'pages[i] = std::make_unique<ControlPage> (audioProcessor, pageSpecs[i], juce::Image{}, i == 1, i == 4, false);')
+          $editor = $editor.Replace('item->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 18);',
+            'item->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 76, 20);' + "`n" +
+            '                item->slider.setDoubleClickReturnValue (true, 0.0);' + "`n" +
+            '                item->slider.setPopupDisplayEnabled (true, true, this);')
+          $oldPaint = @'
+                  if (background.isValid() && artPage)
+                  {
+                      g.setOpacity (0.58f); g.drawImageWithin (background, 0, 0, getWidth(), getHeight(), juce::RectanglePlacement::centred); g.setOpacity (1.0f);
+                  }
+                  g.setColour (juce::Colour (0xffa77bd4)); g.drawRect (getLocalBounds().reduced (8), 1);
+          '@
+          $newPaint = @'
+                  // Clean live surface: never draw a complete mock amp image behind interactive controls.
+                  g.setColour (juce::Colour (0xff17131d));
+                  g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (8.0f), 12.0f);
+                  for (const auto& item : items)
+                  {
+                      auto card = item->label.getBounds().getUnion(
+                          item->isCombo ? item->combo.getBounds() : item->slider.getBounds()).expanded (12, 8);
+                      g.setColour (juce::Colour (0xff211a2a));
+                      g.fillRoundedRectangle (card.toFloat(), 9.0f);
+                      g.setColour (juce::Colour (0xff59416f));
+                      g.drawRoundedRectangle (card.toFloat(), 9.0f, 1.0f);
+                      g.setColour (juce::Colour (0xffa77bd4));
+                      g.fillRoundedRectangle (juce::Rectangle<float>(
+                          (float) card.getX() + 1.0f, (float) card.getY() + 12.0f,
+                          3.0f, juce::jmax (12.0f, (float) card.getHeight() - 24.0f)), 1.5f);
+                  }
+                  g.setColour (juce::Colour (0xffa77bd4));
+                  g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (8.0f), 12.0f, 1.2f);
+          '@
+          if (!$editor.Contains($oldPaint)) { throw 'Could not locate old artwork paint block in PluginEditor.cpp' }
+          $editor = $editor.Replace($oldPaint, $newPaint)
+          Set-Content -Path $editorPath -Value $editor -Encoding utf8
+
+          $processor = Get-Content $processorPath -Raw
+          $oldAmp = 's = std::tanh (s * ampGain) * norm;'
+          $newAmp = @'
+                      // Multi-stage preamp saturation with a denser second stage.
+                      // This keeps Clean responsive while Crunch/Lead produce audible clipping.
+                      float preamp = s * ampGain * 1.55f;
+                      preamp += 0.025f * preamp * preamp;
+                      s = 0.78f * std::tanh (preamp * 1.55f)
+                        + 0.22f * std::tanh (preamp * 3.6f);
+          '@.Trim()
+          if (!$processor.Contains($oldAmp)) { throw 'Could not locate amp saturation stage in PluginProcessor.cpp' }
+          $processor = $processor.Replace($oldAmp, $newAmp)
+
+          $oldCab = 'if (param ("cab_on") > 0.5f) { const float cutoff = 8200.0f - param ("cab_model") * 450.0f - param ("mic") * 180.0f; const float c = 1.0f - std::exp (-2.0f * pi * cutoff / (float) currentSampleRate); float& cabState = ch == 0 ? cabL : cabR; cabState += c * (s - cabState); s = s * (1.0f - param ("cab") / 100.0f * 0.22f) + cabState * (param ("cab") / 100.0f * 0.22f); }'
+          $newCab = @'
+                      if (param ("cab_on") > 0.5f)
+                      {
+                          const float mix = param ("cab") / 100.0f;
+                          const float hpCoeff = 1.0f - std::exp (-2.0f * pi * 75.0f / (float) currentSampleRate);
+                          const float cutoff = 7600.0f - param ("cab_model") * 520.0f - param ("mic") * 260.0f;
+                          const float lpCoeff = 1.0f - std::exp (-2.0f * pi * cutoff / (float) currentSampleRate);
+                          float& hpState = ch == 0 ? cabHpL : cabHpR;
+                          float& cabState = ch == 0 ? cabL : cabR;
+                          const float highPassed = s - hpState;
+                          hpState += hpCoeff * highPassed;
+                          cabState += lpCoeff * (highPassed - cabState);
+                          s = s * (1.0f - mix) + cabState * mix;
+                      }
+          '@.Trim()
+          if (!$processor.Contains($oldCab)) { throw 'Could not locate cabinet filter stage in PluginProcessor.cpp' }
+          $processor = $processor.Replace($oldCab, $newCab)
+          Set-Content -Path $processorPath -Value $processor -Encoding utf8
+
+          $header = Get-Content $headerPath -Raw
+          $oldState = 'float wahL = 0.0f, wahR = 0.0f, cabL = 0.0f, cabR = 0.0f;'
+          $newState = 'float wahL = 0.0f, wahR = 0.0f, cabL = 0.0f, cabR = 0.0f, cabHpL = 0.0f, cabHpR = 0.0f;'
+          if (!$header.Contains($oldState)) { throw 'Could not locate cabinet filter state in PluginProcessor.h' }
+          $header = $header.Replace($oldState, $newState)
+          Set-Content -Path $headerPath -Value $header -Encoding utf8
+
       - name: Configure v0.3
         shell: pwsh
         run: cmake -S "$env:V03_SOURCE_DIR" -B build -A x64

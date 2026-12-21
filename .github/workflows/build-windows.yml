@@ -16,28 +16,45 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure
-        run: cmake -S "./FOOLS_CROWN_GITHUB_ONE_CLICK_Windows_Build" -B build -A x64
+      - name: Extract v0.3 source archive
+        shell: pwsh
+        run: |
+          $archive = Join-Path $PWD 'FOOLS_CROWN_v0_3_Development_Source.zip'
+          if (!(Test-Path $archive)) {
+            throw 'FOOLS_CROWN_v0_3_Development_Source.zip is missing from the repository root'
+          }
+          Expand-Archive -Path $archive -DestinationPath source-v0.3 -Force
+          $cmakeFile = Get-ChildItem source-v0.3 -Filter CMakeLists.txt -Recurse |
+            Where-Object { $_.Directory.Name -eq 'FOOLS_CROWN_GITHUB_ONE_CLICK_Windows_Build' } |
+            Select-Object -First 1
+          if (!$cmakeFile) {
+            throw 'Could not locate v0.3 CMakeLists.txt in the uploaded archive'
+          }
+          "V03_SOURCE_DIR=$($cmakeFile.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Build
-        run: cmake --build build --config Release --parallel
+      - name: Configure v0.3
+        shell: pwsh
+        run: cmake -S "$env:V03_SOURCE_DIR" -B build -A x64
+
+      - name: Build v0.3 VST3
+        run: cmake --build build --config Release --target FoolsCrown_VST3 --parallel
 
       - name: Find and package VST3
         shell: pwsh
         run: |
           $plugin = Get-ChildItem build -Recurse -Directory |
-            Where-Object { $_.Name -like "*.vst3" } |
+            Where-Object { $_.Name -like '*.vst3' } |
             Select-Object -First 1
 
           if (!$plugin) {
-            throw "VST3 plugin not found"
+            throw 'VST3 plugin bundle not found'
           }
 
-          Compress-Archive -Path $plugin.FullName `
-            -DestinationPath "FOOLS_CROWN_VST3.zip" -Force
+          Compress-Archive -Path $plugin.FullName -DestinationPath FOOLS_CROWN_VST3.zip -Force
 
-      - name: Upload plugin
+      - name: Upload v0.3 plugin
         uses: actions/upload-artifact@v4
         with:
-          name: FOOLS-CROWN-VST3
+          name: FOOLS-CROWN-VST3-v0.3
           path: FOOLS_CROWN_VST3.zip
+          if-no-files-found: error

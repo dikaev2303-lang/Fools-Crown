@@ -68,7 +68,7 @@ jobs:
                   }
                   g.setColour (juce::Colour (0xffa77bd4));
                   g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (8.0f), 12.0f, 1.2f);
-'@
+          '@
           $editorPatched = [regex]::Replace($editor, $pattern, $replacement, 1)
           if ($editorPatched -eq $editor) { throw 'Artwork paint block not found; source layout differs' }
           $editor = $editorPatched
@@ -81,7 +81,7 @@ jobs:
           float preamp = s * ampGain * 1.55f;
           preamp += 0.025f * preamp * preamp;
           s = 0.78f * std::tanh (preamp * 1.55f) + 0.22f * std::tanh (preamp * 3.6f);
-'@
+          '@
           if (!$processor.Contains($oldAmp)) { throw 'Amp saturation stage not found' }
           $processor = $processor.Replace($oldAmp, $newAmp.Trim())
           $processor = $processor.Replace('    const float norm = 1.0f / juce::jmax (0.25f, std::tanh (ampGain));' + "`n", '')
@@ -101,7 +101,7 @@ jobs:
               cabState += lpCoeff * (highPassed - cabState);
               s = s * (1.0f - mix) + cabState * mix;
           }
-'@
+          '@
           if (!$processor.Contains($oldCab)) { throw 'Cabinet filter stage not found' }
           $processor = $processor.Replace($oldCab, $newCab.Trim())
           Set-Content -Path $processorPath -Value $processor -Encoding utf8
